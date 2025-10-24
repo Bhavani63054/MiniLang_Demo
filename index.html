@@ -1,0 +1,1161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BhavaniLang Interpreter - Professional Code Editor</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            box-sizing: border-box;
+        }
+        .code-editor {
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            line-height: 1.5;
+        }
+        .ast-node {
+            transition: all 0.3s ease;
+        }
+        .ast-node:hover {
+            transform: scale(1.02);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        .hero-gradient {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+        .feature-card {
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+        .feature-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-full">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // Token types matching Go backend
+        const TokenType = {
+            ILLEGAL: 'ILLEGAL',
+            EOF: 'EOF',
+            IDENT: 'IDENT',
+            INT: 'INT',
+            ASSIGN: '=',
+            PLUS: '+',
+            MINUS: '-',
+            ASTERISK: '*',
+            SLASH: '/',
+            LT: '<',
+            GT: '>',
+            EQ: '==',
+            NOT_EQ: '!=',
+            COMMA: ',',
+            SEMICOLON: ';',
+            LPAREN: '(',
+            RPAREN: ')',
+            LBRACE: '{',
+            RBRACE: '}',
+            LET: 'LET',
+            PRINT: 'PRINT',
+            IF: 'IF',
+            TRUE: 'TRUE',
+            FALSE: 'FALSE'
+        };
+
+        // Lexer implementation
+        class Lexer {
+            constructor(input) {
+                this.input = input;
+                this.position = 0;
+                this.readPosition = 0;
+                this.ch = '';
+                this.readChar();
+            }
+
+            readChar() {
+                if (this.readPosition >= this.input.length) {
+                    this.ch = '';
+                } else {
+                    this.ch = this.input[this.readPosition];
+                }
+                this.position = this.readPosition;
+                this.readPosition++;
+            }
+
+            peekChar() {
+                if (this.readPosition >= this.input.length) {
+                    return '';
+                } else {
+                    return this.input[this.readPosition];
+                }
+            }
+
+            skipWhitespace() {
+                while (this.ch === ' ' || this.ch === '\t' || this.ch === '\n' || this.ch === '\r') {
+                    this.readChar();
+                }
+            }
+
+            readIdentifier() {
+                const position = this.position;
+                while (this.isLetter(this.ch)) {
+                    this.readChar();
+                }
+                return this.input.slice(position, this.position);
+            }
+
+            readNumber() {
+                const position = this.position;
+                while (this.isDigit(this.ch)) {
+                    this.readChar();
+                }
+                return this.input.slice(position, this.position);
+            }
+
+            isLetter(ch) {
+                return 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z' || ch === '_';
+            }
+
+            isDigit(ch) {
+                return '0' <= ch && ch <= '9';
+            }
+
+            lookupIdent(ident) {
+                const keywords = {
+                    'let': TokenType.LET,
+                    'print': TokenType.PRINT,
+                    'if': TokenType.IF,
+                    'true': TokenType.TRUE,
+                    'false': TokenType.FALSE
+                };
+                return keywords[ident] || TokenType.IDENT;
+            }
+
+            nextToken() {
+                let tok = {};
+
+                this.skipWhitespace();
+
+                switch (this.ch) {
+                    case '=':
+                        if (this.peekChar() === '=') {
+                            const ch = this.ch;
+                            this.readChar();
+                            tok = { type: TokenType.EQ, literal: ch + this.ch };
+                        } else {
+                            tok = { type: TokenType.ASSIGN, literal: this.ch };
+                        }
+                        break;
+                    case '+':
+                        tok = { type: TokenType.PLUS, literal: this.ch };
+                        break;
+                    case '-':
+                        tok = { type: TokenType.MINUS, literal: this.ch };
+                        break;
+                    case '*':
+                        tok = { type: TokenType.ASTERISK, literal: this.ch };
+                        break;
+                    case '/':
+                        tok = { type: TokenType.SLASH, literal: this.ch };
+                        break;
+                    case '<':
+                        tok = { type: TokenType.LT, literal: this.ch };
+                        break;
+                    case '>':
+                        tok = { type: TokenType.GT, literal: this.ch };
+                        break;
+                    case '!':
+                        if (this.peekChar() === '=') {
+                            const ch = this.ch;
+                            this.readChar();
+                            tok = { type: TokenType.NOT_EQ, literal: ch + this.ch };
+                        } else {
+                            tok = { type: TokenType.ILLEGAL, literal: this.ch };
+                        }
+                        break;
+                    case ';':
+                        tok = { type: TokenType.SEMICOLON, literal: this.ch };
+                        break;
+                    case '(':
+                        tok = { type: TokenType.LPAREN, literal: this.ch };
+                        break;
+                    case ')':
+                        tok = { type: TokenType.RPAREN, literal: this.ch };
+                        break;
+                    case '{':
+                        tok = { type: TokenType.LBRACE, literal: this.ch };
+                        break;
+                    case '}':
+                        tok = { type: TokenType.RBRACE, literal: this.ch };
+                        break;
+                    case ',':
+                        tok = { type: TokenType.COMMA, literal: this.ch };
+                        break;
+                    case '':
+                        tok = { type: TokenType.EOF, literal: '' };
+                        break;
+                    default:
+                        if (this.isLetter(this.ch)) {
+                            tok.literal = this.readIdentifier();
+                            tok.type = this.lookupIdent(tok.literal);
+                            return tok;
+                        } else if (this.isDigit(this.ch)) {
+                            tok.type = TokenType.INT;
+                            tok.literal = this.readNumber();
+                            return tok;
+                        } else {
+                            tok = { type: TokenType.ILLEGAL, literal: this.ch };
+                        }
+                }
+
+                this.readChar();
+                return tok;
+            }
+        }
+
+        // Parser implementation
+        class Parser {
+            constructor(lexer) {
+                this.lexer = lexer;
+                this.curToken = {};
+                this.peekToken = {};
+                this.errors = [];
+
+                // Precedence levels
+                this.LOWEST = 1;
+                this.EQUALS = 2;
+                this.LESSGREATER = 3;
+                this.SUM = 4;
+                this.PRODUCT = 5;
+                this.PREFIX = 6;
+                this.CALL = 7;
+
+                this.precedences = {
+                    [TokenType.EQ]: this.EQUALS,
+                    [TokenType.NOT_EQ]: this.EQUALS,
+                    [TokenType.LT]: this.LESSGREATER,
+                    [TokenType.GT]: this.LESSGREATER,
+                    [TokenType.PLUS]: this.SUM,
+                    [TokenType.MINUS]: this.SUM,
+                    [TokenType.SLASH]: this.PRODUCT,
+                    [TokenType.ASTERISK]: this.PRODUCT,
+                    [TokenType.LPAREN]: this.CALL
+                };
+
+                // Read two tokens, so curToken and peekToken are both set
+                this.nextToken();
+                this.nextToken();
+            }
+
+            nextToken() {
+                this.curToken = this.peekToken;
+                this.peekToken = this.lexer.nextToken();
+            }
+
+            parseProgram() {
+                const program = {
+                    type: 'Program',
+                    statements: []
+                };
+
+                while (this.curToken.type !== TokenType.EOF) {
+                    const stmt = this.parseStatement();
+                    if (stmt !== null) {
+                        program.statements.push(stmt);
+                    }
+                    this.nextToken();
+                }
+
+                return program;
+            }
+
+            parseStatement() {
+                switch (this.curToken.type) {
+                    case TokenType.LET:
+                        return this.parseLetStatement();
+                    case TokenType.PRINT:
+                        return this.parsePrintStatement();
+                    default:
+                        return this.parseExpressionStatement();
+                }
+            }
+
+            parseLetStatement() {
+                const stmt = {
+                    type: 'LetStatement',
+                    token: this.curToken
+                };
+
+                if (!this.expectPeek(TokenType.IDENT)) {
+                    return null;
+                }
+
+                stmt.identifier = this.curToken.literal;
+
+                if (!this.expectPeek(TokenType.ASSIGN)) {
+                    return null;
+                }
+
+                this.nextToken();
+
+                stmt.value = this.parseExpression(this.LOWEST);
+
+                if (this.peekTokenIs(TokenType.SEMICOLON)) {
+                    this.nextToken();
+                }
+
+                return stmt;
+            }
+
+            parsePrintStatement() {
+                const stmt = {
+                    type: 'PrintStatement',
+                    token: this.curToken
+                };
+
+                if (!this.expectPeek(TokenType.LPAREN)) {
+                    return null;
+                }
+
+                this.nextToken();
+                stmt.expression = this.parseExpression(this.LOWEST);
+
+                if (!this.expectPeek(TokenType.RPAREN)) {
+                    return null;
+                }
+
+                if (this.peekTokenIs(TokenType.SEMICOLON)) {
+                    this.nextToken();
+                }
+
+                return stmt;
+            }
+
+            parseExpressionStatement() {
+                const stmt = {
+                    type: 'ExpressionStatement',
+                    token: this.curToken
+                };
+
+                stmt.expression = this.parseExpression(this.LOWEST);
+
+                if (this.peekTokenIs(TokenType.SEMICOLON)) {
+                    this.nextToken();
+                }
+
+                return stmt;
+            }
+
+            parseExpression(precedence) {
+                let leftExp = this.parsePrefixExpression();
+
+                while (!this.peekTokenIs(TokenType.SEMICOLON) && precedence < this.peekPrecedence()) {
+                    this.nextToken();
+                    leftExp = this.parseInfixExpression(leftExp);
+                }
+
+                return leftExp;
+            }
+
+            parsePrefixExpression() {
+                switch (this.curToken.type) {
+                    case TokenType.IDENT:
+                        return {
+                            type: 'Identifier',
+                            token: this.curToken,
+                            value: this.curToken.literal
+                        };
+                    case TokenType.INT:
+                        return {
+                            type: 'IntegerLiteral',
+                            token: this.curToken,
+                            value: parseInt(this.curToken.literal)
+                        };
+                    case TokenType.LPAREN:
+                        this.nextToken();
+                        const exp = this.parseExpression(this.LOWEST);
+                        if (!this.expectPeek(TokenType.RPAREN)) {
+                            return null;
+                        }
+                        return exp;
+                    default:
+                        this.noPrefixParseFnError(this.curToken.type);
+                        return null;
+                }
+            }
+
+            parseInfixExpression(left) {
+                const expression = {
+                    type: 'InfixExpression',
+                    token: this.curToken,
+                    left: left,
+                    operator: this.curToken.literal
+                };
+
+                const precedence = this.curPrecedence();
+                this.nextToken();
+                expression.right = this.parseExpression(precedence);
+
+                return expression;
+            }
+
+            curTokenIs(t) {
+                return this.curToken.type === t;
+            }
+
+            peekTokenIs(t) {
+                return this.peekToken.type === t;
+            }
+
+            expectPeek(t) {
+                if (this.peekTokenIs(t)) {
+                    this.nextToken();
+                    return true;
+                } else {
+                    this.peekError(t);
+                    return false;
+                }
+            }
+
+            peekError(t) {
+                const msg = `expected next token to be ${t}, got ${this.peekToken.type} instead`;
+                this.errors.push(msg);
+            }
+
+            noPrefixParseFnError(tokenType) {
+                const msg = `no prefix parse function for ${tokenType} found`;
+                this.errors.push(msg);
+            }
+
+            peekPrecedence() {
+                return this.precedences[this.peekToken.type] || this.LOWEST;
+            }
+
+            curPrecedence() {
+                return this.precedences[this.curToken.type] || this.LOWEST;
+            }
+        }
+
+        // Evaluator implementation
+        class Evaluator {
+            constructor() {
+                this.env = {};
+                this.output = [];
+            }
+
+            eval(node) {
+                switch (node.type) {
+                    case 'Program':
+                        return this.evalProgram(node.statements);
+                    case 'LetStatement':
+                        const val = this.eval(node.value);
+                        this.env[node.identifier] = val;
+                        return val;
+                    case 'PrintStatement':
+                        const result = this.eval(node.expression);
+                        this.output.push(result);
+                        return result;
+                    case 'ExpressionStatement':
+                        return this.eval(node.expression);
+                    case 'IntegerLiteral':
+                        return node.value;
+                    case 'Identifier':
+                        return this.evalIdentifier(node);
+                    case 'InfixExpression':
+                        const left = this.eval(node.left);
+                        const right = this.eval(node.right);
+                        return this.evalInfixExpression(node.operator, left, right);
+                    default:
+                        throw new Error(`unknown node type: ${node.type}`);
+                }
+            }
+
+            evalProgram(stmts) {
+                let result = null;
+                for (const statement of stmts) {
+                    result = this.eval(statement);
+                }
+                return result;
+            }
+
+            evalIdentifier(node) {
+                const val = this.env[node.value];
+                if (val === undefined) {
+                    throw new Error(`identifier not found: ${node.value}`);
+                }
+                return val;
+            }
+
+            evalInfixExpression(operator, left, right) {
+                switch (operator) {
+                    case '+':
+                        return left + right;
+                    case '-':
+                        return left - right;
+                    case '*':
+                        return left * right;
+                    case '/':
+                        if (right === 0) {
+                            throw new Error('division by zero');
+                        }
+                        return Math.floor(left / right);
+                    case '<':
+                        return left < right;
+                    case '>':
+                        return left > right;
+                    case '==':
+                        return left === right;
+                    case '!=':
+                        return left !== right;
+                    default:
+                        throw new Error(`unknown operator: ${operator}`);
+                }
+            }
+        }
+
+        // Mock API functions (simulating Go backend)
+        const api = {
+            async parse(program) {
+                try {
+                    const lexer = new Lexer(program);
+                    const parser = new Parser(lexer);
+                    const ast = parser.parseProgram();
+                    
+                    if (parser.errors.length > 0) {
+                        throw new Error(parser.errors.join(', '));
+                    }
+                    
+                    return { success: true, ast };
+                } catch (error) {
+                    return { success: false, error: error.message };
+                }
+            },
+
+            async evaluate(program) {
+                try {
+                    const lexer = new Lexer(program);
+                    const parser = new Parser(lexer);
+                    const ast = parser.parseProgram();
+                    
+                    if (parser.errors.length > 0) {
+                        throw new Error(parser.errors.join(', '));
+                    }
+
+                    const evaluator = new Evaluator();
+                    evaluator.eval(ast);
+                    
+                    return {
+                        success: true,
+                        output: evaluator.output.join('\n') + (evaluator.output.length > 0 ? '\n' : ''),
+                        variables: evaluator.env
+                    };
+                } catch (error) {
+                    return { success: false, error: error.message };
+                }
+            }
+        };
+
+        // Hero Section Component
+        function HeroSection() {
+            return (
+                <div className="hero-gradient text-white py-20">
+                    <div className="max-w-6xl mx-auto px-6 text-center">
+                        <h1 className="text-5xl md:text-6xl font-bold mb-6">
+                            BhavaniLang Interpreter
+                        </h1>
+                        <p className="text-xl md:text-2xl mb-8 text-blue-100">
+                            Professional code editor with real-time AST visualization
+                        </p>
+                        <div className="flex flex-wrap justify-center gap-4 text-sm">
+                            <span className="bg-white/20 px-4 py-2 rounded-full">✨ Real-time Parsing</span>
+                            <span className="bg-white/20 px-4 py-2 rounded-full">🌳 Visual AST Tree</span>
+                            <span className="bg-white/20 px-4 py-2 rounded-full">⚡ Instant Execution</span>
+                            <span className="bg-white/20 px-4 py-2 rounded-full">📱 Responsive Design</span>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // Features Section Component
+        function FeaturesSection() {
+            const scrollToSection = (sectionId) => {
+                const element = document.getElementById(sectionId);
+                if (element) {
+                    element.scrollIntoView({ 
+                        behavior: 'smooth',
+                        block: 'start'
+                    });
+                }
+            };
+
+            const features = [
+                {
+                    icon: "💻",
+                    title: "Professional Code Editor",
+                    description: "Syntax highlighting, auto-completion, and error detection for optimal coding experience.",
+                    onClick: () => scrollToSection('code-editor')
+                },
+                {
+                    icon: "🌳",
+                    title: "Interactive AST Viewer",
+                    description: "Visualize your code's abstract syntax tree with collapsible nodes and detailed information.",
+                    onClick: () => scrollToSection('ast-viewer')
+                },
+                {
+                    icon: "⚡",
+                    title: "Real-time Execution",
+                    description: "See your code results instantly with comprehensive output and variable tracking.",
+                    onClick: () => scrollToSection('output-panel')
+                },
+                {
+                    icon: "📚",
+                    title: "Complete Documentation",
+                    description: "Comprehensive language reference with examples and operator precedence guide.",
+                    onClick: () => scrollToSection('language-reference')
+                },
+                {
+                    icon: "🎯",
+                    title: "Error Handling",
+                    description: "Clear error messages and debugging information to help you write better code.",
+                    onClick: () => scrollToSection('output-panel')
+                },
+                {
+                    icon: "📱",
+                    title: "Mobile Friendly",
+                    description: "Fully responsive design that works perfectly on all devices and screen sizes.",
+                    onClick: () => scrollToSection('try-it-now')
+                }
+            ];
+
+            return (
+                <div className="py-20 bg-white">
+                    <div className="max-w-6xl mx-auto px-6">
+                        <div className="text-center mb-16">
+                            <h2 className="text-4xl font-bold text-gray-800 mb-4">
+                                Powerful Features
+                            </h2>
+                            <p className="text-xl text-gray-600">
+                                Everything you need for learning and experimenting with programming languages
+                            </p>
+                        </div>
+                        
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                            {features.map((feature, index) => (
+                                <div 
+                                    key={index} 
+                                    className="feature-card bg-gray-50 rounded-xl p-6 text-center cursor-pointer hover:bg-blue-50 transition-all duration-300"
+                                    onClick={feature.onClick}
+                                >
+                                    <div className="text-4xl mb-4">{feature.icon}</div>
+                                    <h3 className="text-xl font-semibold text-gray-800 mb-3">
+                                        {feature.title}
+                                    </h3>
+                                    <p className="text-gray-600 mb-4">
+                                        {feature.description}
+                                    </p>
+                                    <div className="text-blue-600 font-semibold text-sm flex items-center justify-center">
+                                        Click to explore <span className="ml-1">→</span>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // Editor Component
+        function Editor({ code, setCode, onParse, onRun, loading }) {
+            const examples = {
+                basic: `let x = 5;
+let y = x * 2 + 3;
+print(y - 1);`,
+                arithmetic: `let a = 10;
+let b = 3;
+print(a + b);
+print(a - b);
+print(a * b);
+print(a / b);`,
+                complex: `let x = 2;
+let y = (x + 3) * 4;
+let z = y - x * 5;
+print(z);`
+            };
+
+            return (
+                <div id="code-editor" className="bg-white rounded-xl shadow-xl border border-gray-200 p-6">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
+                        <h2 className="text-2xl font-bold text-gray-800">Code Editor</h2>
+                        <div className="flex flex-wrap gap-2">
+                            {Object.entries(examples).map(([name, exampleCode]) => (
+                                <button
+                                    key={name}
+                                    onClick={() => setCode(exampleCode)}
+                                    className="px-3 py-2 text-sm bg-blue-100 text-blue-700 rounded-lg hover:bg-blue-200 transition-colors capitalize font-medium"
+                                >
+                                    {name} Example
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                    
+                    <textarea
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                        className="code-editor w-full h-64 p-4 border-2 border-gray-300 rounded-lg resize-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-gray-50 text-gray-800"
+                        placeholder="Enter your BhavaniLang code here..."
+                    />
+                    
+                    <div className="flex flex-col sm:flex-row gap-3 mt-6">
+                        <button
+                            onClick={onParse}
+                            disabled={loading}
+                            className="flex-1 bg-blue-600 text-white py-3 px-6 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-semibold text-lg"
+                        >
+                            {loading ? '🔄 Parsing...' : '🔍 Parse Code'}
+                        </button>
+                        <button
+                            onClick={onRun}
+                            disabled={loading}
+                            className="flex-1 bg-green-600 text-white py-3 px-6 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-semibold text-lg"
+                        >
+                            {loading ? '⚡ Running...' : '▶️ Run Code'}
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        // AST Viewer Component
+        function ASTViewer({ ast }) {
+            const [collapsed, setCollapsed] = useState(new Set());
+
+            if (!ast) return null;
+
+            const toggleCollapse = (nodeId) => {
+                const newCollapsed = new Set(collapsed);
+                if (newCollapsed.has(nodeId)) {
+                    newCollapsed.delete(nodeId);
+                } else {
+                    newCollapsed.add(nodeId);
+                }
+                setCollapsed(newCollapsed);
+            };
+
+            const renderNode = (node, depth = 0, nodeId = '') => {
+                const currentNodeId = nodeId || `${node.type}-${Math.random()}`;
+                const isCollapsed = collapsed.has(currentNodeId);
+
+                const getNodeInfo = (node) => {
+                    switch (node.type) {
+                        case 'Program':
+                            return { label: 'Program', details: null };
+                        case 'LetStatement':
+                            return { label: 'LetStatement', details: `Variable: ${node.identifier}` };
+                        case 'PrintStatement':
+                            return { label: 'PrintStatement', details: null };
+                        case 'ExpressionStatement':
+                            return { label: 'ExpressionStatement', details: null };
+                        case 'InfixExpression':
+                            return { label: 'BinaryExpression', details: `Operator: ${node.operator}` };
+                        case 'IntegerLiteral':
+                            return { label: 'IntegerLiteral', details: `Value: ${node.value}` };
+                        case 'Identifier':
+                            return { label: 'Identifier', details: `Name: ${node.value}` };
+                        default:
+                            return { label: node.type, details: null };
+                    }
+                };
+
+                const getChildren = (node) => {
+                    const children = [];
+                    
+                    if (node.type === 'Program' && node.statements) {
+                        return node.statements;
+                    }
+                    
+                    if (node.type === 'LetStatement') {
+                        if (node.value) children.push(node.value);
+                        return children;
+                    }
+                    
+                    if (node.type === 'PrintStatement' && node.expression) {
+                        return [node.expression];
+                    }
+                    
+                    if (node.type === 'InfixExpression') {
+                        if (node.left) children.push(node.left);
+                        if (node.right) children.push(node.right);
+                        return children;
+                    }
+                    
+                    if (node.type === 'ExpressionStatement' && node.expression) {
+                        return [node.expression];
+                    }
+                    
+                    return [];
+                };
+
+                const nodeInfo = getNodeInfo(node);
+                const children = getChildren(node);
+                const hasChildren = children.length > 0;
+
+                return (
+                    <div key={currentNodeId} className="select-none">
+                        <div className="flex items-start group py-2">
+                            {hasChildren && (
+                                <button
+                                    onClick={() => toggleCollapse(currentNodeId)}
+                                    className="mr-3 w-6 h-6 flex items-center justify-center text-sm text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-full mt-0.5 transition-colors"
+                                >
+                                    {isCollapsed ? '▶️' : '🔽'}
+                                </button>
+                            )}
+                            {!hasChildren && <div className="w-9"></div>}
+                            
+                            <div className="flex-1">
+                                <div className={`inline-block px-3 py-2 rounded-lg text-sm font-semibold ${
+                                    node.type === 'Program' ? 'bg-purple-100 text-purple-800' :
+                                    node.type === 'LetStatement' ? 'bg-blue-100 text-blue-800' :
+                                    node.type === 'PrintStatement' ? 'bg-green-100 text-green-800' :
+                                    node.type === 'InfixExpression' ? 'bg-orange-100 text-orange-800' :
+                                    node.type === 'Identifier' ? 'bg-pink-100 text-pink-800' :
+                                    node.type === 'IntegerLiteral' ? 'bg-gray-100 text-gray-800' :
+                                    'bg-gray-100 text-gray-700'
+                                }`}>
+                                    {nodeInfo.label}
+                                </div>
+                                
+                                {nodeInfo.details && (
+                                    <div className="text-sm text-gray-600 mt-2 ml-1 font-medium">
+                                        {nodeInfo.details}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                        
+                        {hasChildren && !isCollapsed && (
+                            <div className="ml-9 border-l-2 border-gray-200 pl-6 mt-1">
+                                {children.map((child, index) => (
+                                    <div key={index} className="mb-2">
+                                        {renderNode(child, depth + 1, `${currentNodeId}-${index}`)}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                );
+            };
+
+            return (
+                <div id="ast-viewer" className="bg-white rounded-xl shadow-xl border border-gray-200 p-6">
+                    <h2 className="text-2xl font-bold text-gray-800 mb-4">🌳 AST Viewer</h2>
+                    <div className="mb-4 text-sm text-gray-600 bg-blue-50 p-3 rounded-lg">
+                        <strong>Abstract Syntax Tree:</strong> Visual representation of your code's structure
+                    </div>
+                    <div className="bg-gray-50 rounded-lg p-6 overflow-auto max-h-96 border-2 border-gray-200">
+                        {renderNode(ast)}
+                    </div>
+                    <div className="mt-4 text-xs text-gray-500 text-center">
+                        Click the arrows to expand/collapse nodes • Hover for details
+                    </div>
+                </div>
+            );
+        }
+
+        // Output Panel Component
+        function OutputPanel({ result, error }) {
+            return (
+                <div id="output-panel" className="bg-white rounded-xl shadow-xl border border-gray-200 p-6">
+                    <h2 className="text-2xl font-bold text-gray-800 mb-6">📊 Output Panel</h2>
+                    
+                    {error && (
+                        <div className="bg-red-50 border-2 border-red-200 rounded-lg p-6 mb-6">
+                            <h3 className="font-bold text-red-800 mb-3 text-lg flex items-center">
+                                ❌ Error:
+                            </h3>
+                            <pre className="text-red-700 font-mono text-sm whitespace-pre-wrap bg-red-100 p-3 rounded">{error}</pre>
+                        </div>
+                    )}
+
+                    {result && (
+                        <div className="space-y-6">
+                            <div className="bg-green-50 border-2 border-green-200 rounded-lg p-6">
+                                <h3 className="font-bold text-green-800 mb-3 text-lg flex items-center">
+                                    ✅ Program Output:
+                                </h3>
+                                <pre className="text-green-700 font-mono text-lg whitespace-pre-wrap bg-green-100 p-4 rounded font-bold">
+                                    {result.output || '(no output)'}
+                                </pre>
+                            </div>
+
+                            <div className="bg-blue-50 border-2 border-blue-200 rounded-lg p-6">
+                                <h3 className="font-bold text-blue-800 mb-3 text-lg flex items-center">
+                                    📝 Variables:
+                                </h3>
+                                {Object.keys(result.variables).length > 0 ? (
+                                    <div className="font-mono text-base space-y-2 bg-blue-100 p-4 rounded">
+                                        {Object.entries(result.variables).map(([name, value]) => (
+                                            <div key={name} className="text-blue-700 font-semibold">
+                                                <span className="text-blue-900">{name}</span> = <span className="text-blue-600">{value}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <p className="text-blue-700 text-base bg-blue-100 p-4 rounded">(no variables defined)</p>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {!result && !error && (
+                        <div className="text-center py-12 text-gray-500">
+                            <div className="text-6xl mb-4">🚀</div>
+                            <p className="text-lg">Run your code to see the output here!</p>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        // Language Reference Component
+        function LanguageReference() {
+            return (
+                <div id="language-reference" className="bg-white rounded-xl shadow-xl border border-gray-200 p-8">
+                    <h2 className="text-3xl font-bold text-gray-800 mb-8 text-center">📚 Language Reference</h2>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                        <div>
+                            <h3 className="font-bold text-gray-700 mb-6 text-xl flex items-center">
+                                ⚡ Basic Syntax
+                            </h3>
+                            <div className="space-y-4">
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-blue-100 px-3 py-2 rounded text-sm font-bold text-blue-800">let x = 5;</code>
+                                    <p className="text-sm text-gray-600 mt-2">Variable declaration</p>
+                                </div>
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-green-100 px-3 py-2 rounded text-sm font-bold text-green-800">print(expression);</code>
+                                    <p className="text-sm text-gray-600 mt-2">Output statement</p>
+                                </div>
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-purple-100 px-3 py-2 rounded text-sm font-bold text-purple-800">(expression)</code>
+                                    <p className="text-sm text-gray-600 mt-2">Grouping for precedence</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <h3 className="font-bold text-gray-700 mb-6 text-xl flex items-center">
+                                🔢 Operators
+                            </h3>
+                            <div className="space-y-4">
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-orange-100 px-3 py-2 rounded text-sm font-bold text-orange-800">+ - * /</code>
+                                    <p className="text-sm text-gray-600 mt-2">Arithmetic operators</p>
+                                </div>
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-red-100 px-3 py-2 rounded text-sm font-bold text-red-800">&lt; &gt; == !=</code>
+                                    <p className="text-sm text-gray-600 mt-2">Comparison operators</p>
+                                </div>
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-indigo-100 px-3 py-2 rounded text-sm font-bold text-indigo-800">=</code>
+                                    <p className="text-sm text-gray-600 mt-2">Assignment operator</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <h3 className="font-bold text-gray-700 mb-6 text-xl flex items-center">
+                                📊 Data Types
+                            </h3>
+                            <div className="space-y-4">
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-gray-100 px-3 py-2 rounded text-sm font-bold text-gray-800">42, -10, 0</code>
+                                    <p className="text-sm text-gray-600 mt-2">Integer literals</p>
+                                </div>
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-pink-100 px-3 py-2 rounded text-sm font-bold text-pink-800">x, myVar, _temp</code>
+                                    <p className="text-sm text-gray-600 mt-2">Identifiers</p>
+                                </div>
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <code className="bg-yellow-100 px-3 py-2 rounded text-sm font-bold text-yellow-800">true, false</code>
+                                    <p className="text-sm text-gray-600 mt-2">Boolean values</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="mt-12 pt-8 border-t-2 border-gray-200">
+                        <h3 className="font-bold text-gray-700 mb-6 text-2xl text-center">💡 Example Programs</h3>
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                            <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl p-6 border-2 border-blue-200">
+                                <h4 className="font-bold text-blue-800 mb-4 text-lg">🧮 Simple Calculation</h4>
+                                <pre className="text-sm text-blue-700 font-mono bg-white p-4 rounded-lg border">
+{`let x = 10;
+let y = x * 2 + 5;
+print(y);`}
+                                </pre>
+                                <p className="text-sm text-blue-600 mt-3 font-semibold">Expected Output: 25</p>
+                            </div>
+                            
+                            <div className="bg-gradient-to-br from-green-50 to-emerald-50 rounded-xl p-6 border-2 border-green-200">
+                                <h4 className="font-bold text-green-800 mb-4 text-lg">🔢 Complex Expression</h4>
+                                <pre className="text-sm text-green-700 font-mono bg-white p-4 rounded-lg border">
+{`let a = 3;
+let b = (a + 2) * 4;
+let result = b - a * 2;
+print(result);`}
+                                </pre>
+                                <p className="text-sm text-green-600 mt-3 font-semibold">Expected Output: 14</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="mt-8 pt-6 border-t border-gray-200">
+                        <h3 className="font-bold text-gray-700 mb-4 text-xl text-center">⚖️ Operator Precedence</h3>
+                        <div className="bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg p-6 border-2 border-purple-200">
+                            <p className="mb-4 text-gray-700 font-semibold">From highest to lowest precedence:</p>
+                            <ol className="list-decimal list-inside space-y-2 ml-4 text-gray-700">
+                                <li><code className="bg-purple-100 px-2 py-1 rounded font-bold">()</code> - Parentheses</li>
+                                <li><code className="bg-orange-100 px-2 py-1 rounded font-bold">* /</code> - Multiplication, Division</li>
+                                <li><code className="bg-blue-100 px-2 py-1 rounded font-bold">+ -</code> - Addition, Subtraction</li>
+                                <li><code className="bg-red-100 px-2 py-1 rounded font-bold">&lt; &gt;</code> - Comparison</li>
+                                <li><code className="bg-green-100 px-2 py-1 rounded font-bold">== !=</code> - Equality</li>
+                            </ol>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // Main App Component
+        function App() {
+            const [code, setCode] = useState(`let x = 5;
+let y = x * 2 + 3;
+print(y - 1);`);
+            const [ast, setAst] = useState(null);
+            const [result, setResult] = useState(null);
+            const [error, setError] = useState(null);
+            const [loading, setLoading] = useState(false);
+
+            // Auto-run on component mount to show initial output
+            useEffect(() => {
+                handleRun();
+            }, []);
+
+            const handleParse = async () => {
+                setLoading(true);
+                setError(null);
+                setResult(null);
+                
+                try {
+                    const response = await api.parse(code);
+                    if (response.success) {
+                        setAst(response.ast);
+                    } else {
+                        setError(response.error);
+                        setAst(null);
+                    }
+                } catch (err) {
+                    setError(err.message);
+                    setAst(null);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const handleRun = async () => {
+                setLoading(true);
+                setError(null);
+                
+                try {
+                    // Parse first
+                    const parseResponse = await api.parse(code);
+                    if (parseResponse.success) {
+                        setAst(parseResponse.ast);
+                        
+                        // Then evaluate
+                        const evalResponse = await api.evaluate(code);
+                        if (evalResponse.success) {
+                            setResult(evalResponse);
+                        } else {
+                            setError(evalResponse.error);
+                        }
+                    } else {
+                        setError(parseResponse.error);
+                        setAst(null);
+                    }
+                } catch (err) {
+                    setError(err.message);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            return (
+                <div className="min-h-full">
+                    <HeroSection />
+                    <FeaturesSection />
+                    
+                    <div id="try-it-now" className="py-20 bg-gray-50">
+                        <div className="max-w-7xl mx-auto px-6">
+                            <div className="text-center mb-12">
+                                <h2 className="text-4xl font-bold text-gray-800 mb-4">
+                                    🚀 Try It Now
+                                </h2>
+                                <p className="text-xl text-gray-600">
+                                    Write, parse, and execute BhavaniLang code in real-time
+                                </p>
+                            </div>
+
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
+                                <Editor 
+                                    code={code} 
+                                    setCode={setCode} 
+                                    onParse={handleParse}
+                                    onRun={handleRun}
+                                    loading={loading}
+                                />
+                                <OutputPanel result={result} error={error} />
+                            </div>
+
+                            {ast && (
+                                <div className="mb-8">
+                                    <ASTViewer ast={ast} />
+                                </div>
+                            )}
+
+                            <LanguageReference />
+                        </div>
+                    </div>
+
+                    {/* Footer */}
+                    <footer className="bg-gray-800 text-white py-12">
+                        <div className="max-w-6xl mx-auto px-6 text-center">
+                            <h3 className="text-2xl font-bold mb-4">BhavaniLang Interpreter</h3>
+                            <p className="text-gray-300 mb-6">
+                                A professional-grade code interpreter with visual AST representation
+                            </p>
+                            <div className="flex justify-center space-x-6 text-sm">
+                                <span className="bg-gray-700 px-3 py-1 rounded">Built with React</span>
+                                <span className="bg-gray-700 px-3 py-1 rounded">Powered by JavaScript</span>
+                                <span className="bg-gray-700 px-3 py-1 rounded">Open Source Ready</span>
+                            </div>
+                        </div>
+                    </footer>
+                </div>
+            );
+        }
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+<script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'993310db2591a6dc',t:'MTc2MTI0MTcxMi4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
